@@ -6,7 +6,7 @@ local job-control HTTP API for applications such as TorBot App.
 
 ## Requirements
 
-- Go 1.24 or newer
+- Go 1.26 or newer
 - A Tor SOCKS5 proxy on `127.0.0.1:9050` by default (optional)
 
 ## Quick start
@@ -33,13 +33,14 @@ its direct links.
 Start the service:
 
 ```bash
+export GOTOR_API_TOKEN="$(openssl rand -hex 32)"
 ./bin/gotor -s -server-host 127.0.0.1 -server-port 8081
 ```
 
 Start and inspect a crawl job:
 
 ```bash
-curl -sS \
+curl -sS -H "Authorization: Bearer $GOTOR_API_TOKEN" \
   -H 'content-type: application/json' \
   -d '{
     "url": "https://example.com",
@@ -49,15 +50,15 @@ curl -sS \
   }' \
   http://127.0.0.1:8081/api/v1/jobs
 
-curl -sS http://127.0.0.1:8081/api/v1/jobs/JOB_ID
-curl -sS -X POST http://127.0.0.1:8081/api/v1/jobs/JOB_ID/cancel
+curl -sS -H "Authorization: Bearer $GOTOR_API_TOKEN" http://127.0.0.1:8081/api/v1/jobs/JOB_ID
+curl -sS -H "Authorization: Bearer $GOTOR_API_TOKEN" -X POST http://127.0.0.1:8081/api/v1/jobs/JOB_ID/cancel
 ```
 
 Health and readiness probes are available at `/_healthz` and `/_readyz`.
 Tor configuration and proxy readiness are available at:
 
 ```bash
-curl -sS 'http://127.0.0.1:8081/api/v1/tor/status?host=127.0.0.1&port=9050'
+curl -sS -H "Authorization: Bearer $GOTOR_API_TOKEN" 'http://127.0.0.1:8081/api/v1/tor/status?host=127.0.0.1&port=9050'
 ```
 
 The diagnostic reports whether the selected SOCKS endpoint is reachable, the
@@ -66,6 +67,17 @@ and Tor executable. Set `TORRC_PATH` when Tor uses a non-standard
 configuration location.
 
 See [docs/API.md](docs/API.md) for the full request and response contract.
+
+## Destination policy
+
+GoTor accepts public HTTP(S) destinations by default. It checks seeds, discovered
+destinations and each redirect. Direct connections validate every DNS answer and
+connect to a validated IP. Onion names require SOCKS5. In SOCKS mode the proxy
+resolves hostnames, so its operator must enforce the public-address policy on
+clearnet DNS answers.
+
+**Private lab crawling** requires `-allow-private`. In service mode each lab
+job must also send `"allowPrivate": true`.
 
 ## Crawl controls
 
@@ -80,6 +92,7 @@ See [docs/API.md](docs/API.md) for the full request and response contract.
 -per-host-delay MS        Delay between requests to one host
 -max-response-bytes N     Largest response parsed in memory (default 5 MiB)
 -randomize-headers        Rotate browser user-agent headers
+-allow-private            Permit private-network crawling for a trusted lab
 -allow-non-html           Attempt to parse non-HTML responses
 -socks5-host HOST         Tor SOCKS5 host (default 127.0.0.1)
 -socks5-port PORT         Tor SOCKS5 port (default 9050)
@@ -99,7 +112,8 @@ The image is a multi-stage, non-root distroless build:
 
 ```bash
 docker build -t gotor .
-docker run --rm -p 8081:8081 gotor
+export GOTOR_API_TOKEN="$(openssl rand -hex 32)"
+docker run --rm -e GOTOR_API_TOKEN -p 127.0.0.1:8081:8081 gotor
 ```
 
 If the container needs a Tor proxy, attach it to the relevant network and pass

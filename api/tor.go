@@ -175,23 +175,10 @@ func inspectTor(host string, port int) TorStatus {
 }
 
 func (s *Server) handleTorStatus(writer http.ResponseWriter, request *http.Request) {
-	host := strings.TrimSpace(request.URL.Query().Get("host"))
-	if host == "" {
-		host = "127.0.0.1"
-	}
-	if len(host) > 255 {
-		writeAPIError(writer, http.StatusBadRequest, "invalid Tor proxy host")
+	query := request.URL.Query()
+	if (query.Has("host") && query.Get("host") != s.options.TorHost) || (query.Has("port") && query.Get("port") != strconv.Itoa(s.options.TorPort)) {
+		writeAPIError(writer, http.StatusBadRequest, "use the configured Tor endpoint")
 		return
 	}
-
-	port := 9050
-	if input := request.URL.Query().Get("port"); input != "" {
-		parsed, err := strconv.Atoi(input)
-		if err != nil || parsed < 1 || parsed > 65535 {
-			writeAPIError(writer, http.StatusBadRequest, "Tor proxy port must be between 1 and 65535")
-			return
-		}
-		port = parsed
-	}
-	writeJSON(writer, http.StatusOK, inspectTor(host, port))
+	writeJSON(writer, http.StatusOK, inspectTor(s.options.TorHost, s.options.TorPort))
 }

@@ -2,6 +2,13 @@
 
 The API is versioned under `/api/v1`. Requests and responses use JSON.
 
+## Desktop authentication
+
+The launcher generates a fresh random token for each bundled service process
+and passes it in the child environment as `GOTOR_API_TOKEN`. Startup requires
+a token. Send `Authorization: Bearer <token>` on every `/api/v1` request.
+The readiness event contains the service URL. Both probes below are public.
+
 ## Health
 
 `GET /_healthz` reports that the process is alive.
@@ -12,7 +19,10 @@ The API is versioned under `/api/v1`. Requests and responses use JSON.
 
 `GET /api/v1/tor/status?host=127.0.0.1&port=9050`
 
-GoTor checks whether the selected SOCKS endpoint accepts TCP connections and
+GoTor checks the endpoint set by the operator's `-socks5-host` and
+`-socks5-port` flags (default `127.0.0.1:9050`). Omit query parameters to use
+that endpoint. Explicit host or port values must match. The diagnostic
+checks whether the endpoint accepts TCP connections and
 searches standard platform-specific `torrc` locations. `TORRC_PATH` takes
 precedence when set.
 
@@ -67,6 +77,24 @@ configuration uses `auto` or a Unix socket.
 Only `url`, `depth`, and `useTor` normally need to be supplied. Proxy and
 crawler controls use safe defaults. A successful request returns `202
 Accepted` and a job snapshot.
+
+SOCKS settings on Tor jobs must match the service endpoint. Private crawling
+requires both `-allow-private` at service startup and `"allowPrivate": true`
+in the job. Direct connections validate DNS addresses locally. SOCKS connections
+use proxy-side DNS for onion and clearnet names. The proxy must enforce its
+own policy for resolved addresses.
+
+### Service limits
+
+Two jobs can be active. A third receives HTTP 429 until one finishes.
+Each job has up to 16 workers, 2,048 queue entries, 16 concurrent requests per
+host, 60 seconds of per-host delay, 100 requests per second and a burst of 100.
+The seed URL limit is 8,192 bytes and the response body limit is 5 MiB.
+A job admits at most 1,024 unique pages and runs for at most ten minutes.
+The service retains up to 16 finished jobs for 15 minutes from completion,
+evicting the oldest on overflow. A report exceeding its 8 MiB JSON budget
+fails the job. A partial report is available if it fits. Expired or evicted
+job IDs return HTTP 404.
 
 ## Inspect a job
 
@@ -123,4 +151,4 @@ Errors use the following shape:
 {"error":"depth must be between 0 and 10"}
 ```
 
-Invalid input returns `400`; unknown job IDs return `404`.
+Invalid input returns `400`. Missing or invalid credentials return `401`. Unknown job IDs return `404`. Active job saturation returns `429`.

@@ -31,6 +31,7 @@ type config struct {
 	outputFormat     string
 	socksHost        string
 	socksPort        int
+	allowPrivate     bool
 	disableTor       bool
 	perHostParallel  int
 	perHostDelayMS   int
@@ -56,6 +57,7 @@ func parseFlags() config {
 	flag.StringVar(&value.outputFormat, "f", "list", "output format: list, tree, or json")
 	flag.StringVar(&value.socksHost, "socks5-host", "127.0.0.1", "SOCKS5 proxy host")
 	flag.IntVar(&value.socksPort, "socks5-port", 9050, "SOCKS5 proxy port")
+	flag.BoolVar(&value.allowPrivate, "allow-private", false, "permit private-network crawling (API jobs must also opt in)")
 	flag.BoolVar(&value.disableTor, "disable-socks5", false, "crawl without the Tor SOCKS5 proxy")
 	flag.IntVar(&value.perHostParallel, "per-host-parallel", 2, "maximum concurrent requests per host")
 	flag.IntVar(&value.perHostDelayMS, "per-host-delay", 0, "minimum delay between requests to one host (milliseconds)")
@@ -126,7 +128,7 @@ func run() error {
 	defer stop()
 
 	if value.serve {
-		return api.NewServer(value.serverHost, value.serverPort).Run(ctx)
+		return api.NewConfiguredServer(value.serverHost, value.serverPort, api.ServerOptions{TorHost: value.socksHost, TorPort: value.socksPort, AllowPrivate: value.allowPrivate}).Run(ctx)
 	}
 	if value.url == "" {
 		flag.Usage()
@@ -135,6 +137,7 @@ func run() error {
 
 	request := crawl.Request{
 		URL:               value.url,
+		AllowPrivate:      value.allowPrivate,
 		Depth:             value.depth,
 		UseTor:            !value.disableTor,
 		SOCKS5Host:        value.socksHost,

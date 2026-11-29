@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"sync"
 	"time"
@@ -35,17 +36,28 @@ type Job struct {
 
 type managedJob struct {
 	job    Job
+	expiry *time.Timer
 	cancel context.CancelFunc
 }
 
+const (
+	maxActiveJobs   = 2
+	maxRetainedJobs = 16
+	maxReportBytes  = 8 << 20
+	reportTTL       = 15 * time.Minute
+)
+
+var errCapacity = errors.New("active job limit reached")
+
 // JobManager owns crawl lifecycles independently of HTTP request lifetimes.
 type JobManager struct {
+	ttl  time.Duration
 	mu   sync.RWMutex
 	jobs map[string]*managedJob
 }
 
 func NewJobManager() *JobManager {
-	return &JobManager{jobs: make(map[string]*managedJob)}
+	return &JobManager{ttl: reportTTL, jobs: make(map[string]*managedJob)}
 }
 
 func newJobID() (string, error) {
@@ -57,26 +69,47 @@ func newJobID() (string, error) {
 }
 
 func (m *JobManager) Start(request crawl.Request) (Job, error) {
+	if request.SOCKS5Host == "" {
+		request.SOCKS5Host = "127.0.0.1"
+	}
+	if request.SOCKS5Port == 0 {
+		request.SOCKS5Port = 9050
+	}
 	if err := request.Validate(); err != nil {
-		// Execute applies proxy defaults, so mirror those defaults for validation
-		// at the HTTP boundary.
-		if request.SOCKS5Host == "" {
-			request.SOCKS5Host = "127.0.0.1"
-		}
-		if request.SOCKS5Port == 0 {
-			request.SOCKS5Port = 9050
-		}
-		if err = request.Validate(); err != nil {
-			return Job{}, err
-		}
+		return Job{}, err
+	}
+	switch {
+	case request.Workers < 0 || request.Workers > 16:
+		return Job{}, errors.New("workers must be between 0 and 16")
+	case request.QueueSize < 0 || request.QueueSize > 2048:
+		return Job{}, errors.New("queueSize must be between 0 and 2048")
+	case request.MaxResponseBytes < 0 || request.MaxResponseBytes > 5<<20:
+		return Job{}, errors.New("maxResponseBytes must be between 0 and 5242880")
+	case request.PerHostParallel > 16 || request.PerHostDelayMS > 60000:
+		return Job{}, errors.New("per-host limits exceed 16 connections or 60000 ms")
+	case request.Burst < 0 || request.Burst > 100 || request.RequestsPerSecond < 0 || request.RequestsPerSecond > 100:
+		return Job{}, errors.New("rate and burst must be between 0 and 100")
+	case len(request.URL) > 8192:
+		return Job{}, errors.New("seed URL exceeds 8192 bytes")
 	}
 
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	active := 0
+	for _, state := range m.jobs {
+		if state.job.CompletedAt == nil {
+			active++
+		}
+	}
+	if active >= maxActiveJobs {
+		return Job{}, errCapacity
+	}
 	id, err := newJobID()
 	if err != nil {
 		return Job{}, err
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	state := &managedJob{
 		job: Job{
 			ID:        id,
@@ -87,9 +120,7 @@ func (m *JobManager) Start(request crawl.Request) (Job, error) {
 		cancel: cancel,
 	}
 
-	m.mu.Lock()
 	m.jobs[id] = state
-	m.mu.Unlock()
 
 	snapshot := state.job
 	go m.run(ctx, id)
@@ -104,16 +135,16 @@ func (m *JobManager) run(ctx context.Context, id string) {
 		m.mu.Unlock()
 		return
 	}
-	if state.job.Status == JobCancelled {
-		m.mu.Unlock()
-		return
+	if state.job.Status != JobCancelled {
+		state.job.Status = JobRunning
 	}
-	state.job.Status = JobRunning
 	state.job.StartedAt = &startedAt
 	request := state.job.Request
 	m.mu.Unlock()
 
-	report, err := crawl.Execute(ctx, request)
+	report, err := crawl.ExecuteLimited(ctx, request, 1024, maxReportBytes)
+	state.cancel()
+	encoded, encodeErr := json.Marshal(report)
 	completedAt := time.Now().UTC()
 
 	m.mu.Lock()
@@ -123,7 +154,11 @@ func (m *JobManager) run(ctx context.Context, id string) {
 		return
 	}
 	state.job.CompletedAt = &completedAt
-	state.job.Report = &report
+	if encodeErr != nil || len(encoded) > maxReportBytes {
+		err = errors.New("report size limit reached")
+	} else {
+		state.job.Report = &report
+	}
 	switch {
 	case state.job.Status == JobCancelled || errors.Is(err, context.Canceled):
 		state.job.Status = JobCancelled
@@ -132,6 +167,26 @@ func (m *JobManager) run(ctx context.Context, id string) {
 		state.job.Error = err.Error()
 	default:
 		state.job.Status = JobCompleted
+	}
+	state.expiry = time.AfterFunc(m.ttl, func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		delete(m.jobs, id)
+	})
+	retained := 0
+	var oldest *managedJob
+	for _, candidate := range m.jobs {
+		if candidate.job.CompletedAt == nil {
+			continue
+		}
+		retained++
+		if oldest == nil || candidate.job.CompletedAt.Before(*oldest.job.CompletedAt) {
+			oldest = candidate
+		}
+	}
+	if retained > maxRetainedJobs {
+		oldest.expiry.Stop()
+		delete(m.jobs, oldest.job.ID)
 	}
 }
 

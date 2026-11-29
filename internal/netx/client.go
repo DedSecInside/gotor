@@ -23,6 +23,7 @@ var browserUserAgents = []string{
 // ClientOpts configures the shared HTTP client.
 type ClientOpts struct {
 	// Transport / dialing
+	AllowPrivate       bool
 	UseTor             bool   // route via SOCKS5 (Tor)
 	SocksHost          string // e.g. "127.0.0.1"
 	SocksPort          int    // e.g. 9050
@@ -44,22 +45,21 @@ type ClientOpts struct {
 func NewHTTPClient(o ClientOpts) (*http.Client, error) {
 	baseDialer := &net.Dialer{Timeout: o.DialTimeout}
 
-	var d proxy.Dialer = baseDialer
+	connect := baseDialer.DialContext
+	policy := DestinationPolicy{UseTor: o.UseTor, AllowPrivate: o.AllowPrivate}
 	if o.UseTor {
-		addr := fmt.Sprintf("%s:%d", o.SocksHost, o.SocksPort)
+		addr := net.JoinHostPort(o.SocksHost, fmt.Sprint(o.SocksPort))
 		socks, err := proxy.SOCKS5("tcp", addr, nil, baseDialer)
 		if err != nil {
 			return nil, fmt.Errorf("socks5 dialer: %w", err)
 		}
-		d = socks
+		connect = socks.(proxy.ContextDialer).DialContext
 	}
 
 	tr := &http.Transport{
 		Proxy: nil, // IMPORTANT: ignore env proxies when you say “-disable-socks5”
 		// Use our dialer (direct or SOCKS5)
-		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-			return d.Dial(network, address)
-		},
+		DialContext:         policy.dial(net.DefaultResolver.LookupNetIP, connect),
 		MaxIdleConns:        o.MaxIdleConns,
 		IdleConnTimeout:     90 * time.Second,
 		TLSHandshakeTimeout: 30 * time.Second,
@@ -68,7 +68,12 @@ func NewHTTPClient(o ClientOpts) (*http.Client, error) {
 		ForceAttemptHTTP2:   !o.DisableHTTP2,
 	}
 
-	return &http.Client{Transport: tr, Timeout: o.ReqTimeout}, nil
+	return &http.Client{Transport: tr, Timeout: o.ReqTimeout, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return fmt.Errorf("stopped after 10 redirects")
+		}
+		return policy.CheckURL(req.URL)
+	}}, nil
 }
 
 // NewRequest builds a request with UA applied. Use this everywhere for consistency.

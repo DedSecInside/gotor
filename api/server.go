@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/DedSecInside/gotor/internal/crawl"
@@ -18,8 +20,16 @@ import (
 
 const APIBasePath = "/api/v1"
 
+type ServerOptions struct {
+	TorHost      string
+	TorPort      int
+	AllowPrivate bool
+}
+
 // Server exposes crawl job control over a local HTTP API.
 type Server struct {
+	options     ServerOptions
+	token       string
 	host        string
 	port        int
 	manager     *JobManager
@@ -27,7 +37,13 @@ type Server struct {
 }
 
 func NewServer(host string, port int) *Server {
+	return NewConfiguredServer(host, port, ServerOptions{TorHost: "127.0.0.1", TorPort: 9050})
+}
+
+func NewConfiguredServer(host string, port int, options ServerOptions) *Server {
 	return &Server{
+		options:     options,
+		token:       os.Getenv("GOTOR_API_TOKEN"),
 		host:        host,
 		port:        port,
 		manager:     NewJobManager(),
@@ -39,10 +55,21 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /_healthz", s.handleHealth)
 	mux.HandleFunc("GET /_readyz", s.handleReady)
-	mux.HandleFunc("GET "+APIBasePath+"/tor/status", s.handleTorStatus)
-	mux.HandleFunc("POST "+APIBasePath+"/jobs", s.handleStartJob)
-	mux.HandleFunc("GET "+APIBasePath+"/jobs/{id}", s.handleGetJob)
-	mux.HandleFunc("POST "+APIBasePath+"/jobs/{id}/cancel", s.handleCancelJob)
+	protected := http.NewServeMux()
+	protected.HandleFunc("GET "+APIBasePath+"/tor/status", s.handleTorStatus)
+	protected.HandleFunc("POST "+APIBasePath+"/jobs", s.handleStartJob)
+	protected.HandleFunc("GET "+APIBasePath+"/jobs/{id}", s.handleGetJob)
+	protected.HandleFunc("POST "+APIBasePath+"/jobs/{id}/cancel", s.handleCancelJob)
+	mux.Handle(APIBasePath+"/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+		validBearer := ok && strings.EqualFold(scheme, "Bearer") && len(r.Header.Values("Authorization")) == 1
+		if !validBearer || s.token == "" || subtle.ConstantTimeCompare([]byte(s.token), []byte(token)) != 1 {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			writeAPIError(w, http.StatusUnauthorized, "valid bearer token required")
+			return
+		}
+		protected.ServeHTTP(w, r)
+	}))
 	return loggingMiddleware(mux)
 }
 
@@ -59,6 +86,12 @@ func loggingMiddleware(next http.Handler) http.Handler {
 }
 
 func (s *Server) Run(ctx context.Context) error {
+	if strings.TrimSpace(s.token) == "" {
+		return errors.New("set GOTOR_API_TOKEN before starting the API")
+	}
+	if s.options.TorHost == "" || s.options.TorPort < 1 || s.options.TorPort > 65535 {
+		return errors.New("invalid configured Tor endpoint")
+	}
 	address := net.JoinHostPort(s.host, strconv.Itoa(s.port))
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
@@ -124,9 +157,27 @@ func (s *Server) handleStartJob(writer http.ResponseWriter, request *http.Reques
 		return
 	}
 
+	if crawlRequest.AllowPrivate && !s.options.AllowPrivate {
+		writeAPIError(writer, http.StatusBadRequest, "private crawling is disabled on this service")
+		return
+	}
+	if crawlRequest.UseTor {
+		hostMismatch := crawlRequest.SOCKS5Host != "" && crawlRequest.SOCKS5Host != s.options.TorHost
+		portMismatch := crawlRequest.SOCKS5Port != 0 && crawlRequest.SOCKS5Port != s.options.TorPort
+		if hostMismatch || portMismatch {
+			writeAPIError(writer, http.StatusBadRequest, "use the configured Tor endpoint")
+			return
+		}
+		crawlRequest.SOCKS5Host = s.options.TorHost
+		crawlRequest.SOCKS5Port = s.options.TorPort
+	}
 	job, err := s.manager.Start(crawlRequest)
 	if err != nil {
-		writeAPIError(writer, http.StatusBadRequest, err.Error())
+		status := http.StatusBadRequest
+		if errors.Is(err, errCapacity) {
+			status = http.StatusTooManyRequests
+		}
+		writeAPIError(writer, status, err.Error())
 		return
 	}
 	writeJSON(writer, http.StatusAccepted, job)
