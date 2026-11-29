@@ -2,12 +2,15 @@ package crawl
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"sort"
 	"sync"
 	"time"
 
+	"github.com/DedSecInside/gotor/internal/netx"
 	"github.com/DedSecInside/gotor/internal/parse"
 )
 
@@ -18,6 +21,9 @@ type Task struct {
 }
 
 type Options struct {
+	AllowPrivate       bool
+	MaxPages           int
+	ReportBytes        int
 	Workers            int           // N workers
 	QueueSize          int           // bounded frontier size
 	Rate               float64       // global RPS
@@ -65,6 +71,7 @@ type Report struct {
 
 // Request configures a complete crawl.
 type Request struct {
+	AllowPrivate      bool    `json:"allowPrivate,omitempty"`
 	URL               string  `json:"url"`
 	Depth             int     `json:"depth"`
 	UseTor            bool    `json:"useTor"`
@@ -108,6 +115,7 @@ func (r Request) options() Options {
 	}
 
 	return Options{
+		AllowPrivate:       r.AllowPrivate,
 		Workers:            workers,
 		QueueSize:          queueSize,
 		Rate:               requestsPerSecond,
@@ -140,6 +148,9 @@ func (r Request) Validate() error {
 		(parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
 		return &InvalidSeedError{URL: r.URL}
 	}
+	if err := (netx.DestinationPolicy{UseTor: r.UseTor, AllowPrivate: r.AllowPrivate}).CheckURL(parsedURL); err != nil {
+		return err
+	}
 	if r.Depth < 0 || r.Depth > 10 {
 		return fmt.Errorf("depth must be between 0 and 10")
 	}
@@ -157,6 +168,11 @@ func (r Request) Validate() error {
 
 // Execute validates and runs a crawl using the shared crawler implementation.
 func Execute(ctx context.Context, request Request) (Report, error) {
+	return ExecuteLimited(ctx, request, 0, 0)
+}
+
+// ExecuteLimited additionally bounds the frontier and accumulated result data for service jobs.
+func ExecuteLimited(ctx context.Context, request Request, maxPages, reportBytes int) (Report, error) {
 	request = request.withDefaults()
 	startedAt := time.Now().UTC()
 	report := Report{
@@ -174,9 +190,12 @@ func Execute(ctx context.Context, request Request) (Report, error) {
 		return report, err
 	}
 
+	opts := request.options()
+	opts.MaxPages = maxPages
+	opts.ReportBytes = reportBytes
 	crawler, err := NewCrawler(
 		ctx,
-		request.options(),
+		opts,
 		request.UseTor,
 		request.SOCKS5Host,
 		request.SOCKS5Port,
@@ -190,8 +209,7 @@ func Execute(ctx context.Context, request Request) (Report, error) {
 	}
 
 	err = crawler.Run(ctx)
-	report.Pages = crawler.Results()
-	report.Errors = crawler.Errors()
+	report.Pages, report.Errors = crawler.store.snapshot()
 	report.DurationMS = time.Since(startedAt).Milliseconds()
 	return report, err
 }
@@ -206,26 +224,55 @@ func (e *InvalidSeedError) Error() string {
 }
 
 type resultStore struct {
-	mu      sync.Mutex
-	results []PageResult
-	errors  []CrawlError
+	limit, used int
+	mu          sync.Mutex
+	results     []PageResult
+	errors      []CrawlError
 }
 
-func (s *resultStore) addResult(result PageResult) {
+var errReportLimit = errors.New("report size limit reached")
+
+// reserve runs under the store lock before retaining a result or error.
+func (s *resultStore) reserve(value any) error {
+	if s.limit == 0 {
+		return nil
+	}
+	data, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	size := len(data) + 1
+	if size > s.limit-s.used {
+		return errReportLimit
+	}
+	s.used += size
+	return nil
+}
+
+func (s *resultStore) addResult(result PageResult) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.reserve(result); err != nil {
+		return err
+	}
 	s.results = append(s.results, result)
+	return nil
 }
 
-func (s *resultStore) addError(task Task, err error) {
+func (s *resultStore) addError(task Task, err error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.errors = append(s.errors, CrawlError{
+	entry := CrawlError{
 		URL:       task.URL.String(),
 		ParentURL: task.ParentURL,
 		Depth:     task.Depth,
 		Message:   err.Error(),
-	})
+	}
+	if err := s.reserve(entry); err != nil {
+		return err
+	}
+	s.errors = append(s.errors, entry)
+	return nil
 }
 
 func (s *resultStore) snapshot() ([]PageResult, []CrawlError) {

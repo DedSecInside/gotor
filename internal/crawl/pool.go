@@ -3,6 +3,7 @@ package crawl
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -88,6 +89,7 @@ func NewCrawler(ctx context.Context, opts Options, useTor bool, socksHost string
 
 	httpClient, err := netx.NewHTTPClient(netx.ClientOpts{
 		UseTor:       useTor,
+		AllowPrivate: opts.AllowPrivate,
 		SocksHost:    socksHost,
 		SocksPort:    socksPort,
 		ReqTimeout:   opts.ReqTimeout,
@@ -97,9 +99,12 @@ func NewCrawler(ctx context.Context, opts Options, useTor bool, socksHost string
 	if err != nil {
 		return nil, err
 	}
+	frontier := NewFrontier(opts.QueueSize)
+	frontier.maxPages = opts.MaxPages
 	return &Crawler{
+		store:     resultStore{limit: opts.ReportBytes},
 		opts:      opts,
-		frontier:  NewFrontier(opts.QueueSize),
+		frontier:  frontier,
 		client:    httpClient,
 		limiter:   rate.NewLimiter(rate.Limit(opts.Rate), opts.Burst),
 		usesTor:   useTor,
@@ -123,7 +128,7 @@ func (c *Crawler) Seed(rawURLs ...string) int {
 	added := 0
 	for _, ru := range rawURLs {
 		u, err := url.Parse(ru)
-		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		if err != nil || (netx.DestinationPolicy{AllowPrivate: c.opts.AllowPrivate, UseTor: c.usesTor}).CheckURL(u) != nil {
 			continue
 		}
 		if c.frontier.EnqueueIfNew(Task{URL: u, Depth: 0}) {
@@ -135,6 +140,7 @@ func (c *Crawler) Seed(rawURLs ...string) int {
 
 // Run crawls until all queued pages have been processed or the context is cancelled.
 func (c *Crawler) Run(ctx context.Context) error {
+	defer c.client.CloseIdleConnections()
 	g, ctx := errgroup.WithContext(ctx)
 	for i := 0; i < c.opts.Workers; i++ {
 		g.Go(func() error {
@@ -144,7 +150,7 @@ func (c *Crawler) Run(ctx context.Context) error {
 					return ctx.Err()
 				case t, ok := <-c.frontier.Next():
 					if !ok {
-						return nil // frontier closed -> worker exits
+						return ctx.Err() // nil on normal frontier exhaustion
 					}
 
 					// global rate-limit
@@ -160,7 +166,12 @@ func (c *Crawler) Run(ctx context.Context) error {
 							"depth", t.Depth,
 							"error", err,
 						)
-						c.store.addError(t, err)
+						if errors.Is(err, errReportLimit) {
+							return err
+						}
+						if err := c.store.addError(t, err); err != nil {
+							return err
+						}
 					}
 					c.frontier.markDone()
 				}
@@ -336,16 +347,20 @@ func (c *Crawler) process(ctx context.Context, t Task) error {
 		return err
 	}
 	if skippedReason != "" {
-		c.storeSkippedPage(t, pageMeta, skippedReason)
+		if err := c.storeSkippedPage(t, pageMeta, skippedReason); err != nil {
+			return err
+		}
 		c.logFetch(t, resp, startedAt, skippedReason)
 		return nil
 	}
 
-	pageResult, links, err := analyzeHTMLPage(t, resp, body)
+	pageResult, links, err := analyzeHTMLPage(t, resp, body, c.opts.ReportBytes)
 	if err != nil {
 		return err
 	}
-	c.store.addResult(pageResult)
+	if err := c.store.addResult(pageResult); err != nil {
+		return err
+	}
 	c.logFetch(t, resp, startedAt, "")
 	c.enqueueChildren(t, links)
 	return nil
@@ -396,8 +411,8 @@ func (c *Crawler) readResponse(
 	return pageMeta, body, "", nil
 }
 
-func (c *Crawler) storeSkippedPage(task Task, metadata parse.PageMeta, reason string) {
-	c.store.addResult(PageResult{
+func (c *Crawler) storeSkippedPage(task Task, metadata parse.PageMeta, reason string) error {
+	return c.store.addResult(PageResult{
 		ParentURL:     task.ParentURL,
 		Depth:         task.Depth,
 		SkippedReason: reason,
@@ -409,12 +424,42 @@ func analyzeHTMLPage(
 	task Task,
 	response *http.Response,
 	body []byte,
+	reportBudget int,
 ) (PageResult, []*url.URL, error) {
 	doc, err := html.Parse(bytes.NewReader(body))
 	if err != nil {
 		return PageResult{}, nil, fmt.Errorf("parse HTML: %w", err)
 	}
 
+	// A document can repeat a long base URL across many short relative links.
+	// Bound that intermediate expansion before building metadata and link slices.
+	if reportBudget > 0 {
+		baseBytes := len(documentBaseURL(doc, task.URL).String())
+		pageBytes := len(task.URL.String())
+		remaining := reportBudget
+		for node := range doc.Descendants() {
+			if node.Type != html.ElementNode {
+				continue
+			}
+			switch node.Data {
+			case "a":
+				if href := nodeAttribute(node, "href"); href != "" {
+					remaining -= baseBytes + len(href)
+				}
+			case "meta":
+				if target := metaRefreshURL(node); target != "" {
+					remaining -= baseBytes + len(target)
+				}
+			case "link":
+				if href := nodeAttribute(node, "href"); href != "" {
+					remaining -= pageBytes + len(href)
+				}
+			}
+			if remaining < 0 {
+				return PageResult{}, nil, errReportLimit
+			}
+		}
+	}
 	pageMeta := parse.ExtractPageMeta(response, task.URL, doc)
 	pageMeta.ContentLength = int64(len(body))
 	links, err := extractLinks(doc, task.URL)
@@ -437,7 +482,11 @@ func analyzeHTMLPage(
 func (c *Crawler) enqueueChildren(task Task, links []*url.URL) {
 	nextDepth := task.Depth + 1
 	if nextDepth <= c.opts.MaxDepth {
+		policy := netx.DestinationPolicy{UseTor: c.usesTor, AllowPrivate: c.opts.AllowPrivate}
 		for _, child := range links {
+			if policy.CheckURL(child) != nil {
+				continue
+			}
 			_ = c.frontier.EnqueueIfNew(Task{
 				URL:       child,
 				ParentURL: task.URL.String(),

@@ -2,9 +2,12 @@ package crawl
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"golang.org/x/net/html"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -13,6 +16,7 @@ import (
 
 func directRequest(target string, depth int) Request {
 	return Request{
+		AllowPrivate:      true,
 		URL:               target,
 		Depth:             depth,
 		UseTor:            false,
@@ -144,5 +148,45 @@ func TestPerHostParallelLimit(t *testing.T) {
 	}
 	if got := atomic.LoadInt32(&maximum); got > 1 {
 		t.Fatalf("expected at most one request per host, observed %d", got)
+	}
+}
+
+func TestDiscoveredPrivateDestinationsStayOutsideFrontier(t *testing.T) {
+	base, _ := url.Parse("https://public.example/")
+	doc, err := html.Parse(strings.NewReader(`<base href="http://127.0.0.1/"><meta http-equiv="refresh" content="0;url=http://[::1]/"><a href="relative">one</a><a href="http://10.0.0.1/">two</a><a href="https://allowed.example/">three</a>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	links, err := extractLinks(doc, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := Crawler{opts: Options{MaxDepth: 1}, frontier: NewFrontier(8)}
+	c.enqueueChildren(Task{URL: base}, links)
+	queued, _, _, _ := c.frontier.Stats()
+	if queued != 1 || (<-c.frontier.Next()).URL.Host != "allowed.example" {
+		t.Fatalf("unexpected frontier (%d queued)", queued)
+	}
+}
+
+func TestExecuteLimitedStopsOnReportBudget(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, "<title>"+strings.Repeat("a", 2048)+"</title>")
+	}))
+	defer target.Close()
+	report, err := ExecuteLimited(context.Background(), directRequest(target.URL, 0), 10, 512)
+	if !errors.Is(err, errReportLimit) || len(report.Pages) != 0 {
+		t.Fatalf("pages=%d err=%v", len(report.Pages), err)
+	}
+}
+
+func TestExecuteLimitedCapsUniquePages(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `<a href="/a">a</a><a href="/b">b</a>`)
+	}))
+	defer target.Close()
+	report, err := ExecuteLimited(context.Background(), directRequest(target.URL, 1), 2, 8<<20)
+	if err != nil || len(report.Pages) != 2 {
+		t.Fatalf("pages=%d err=%v", len(report.Pages), err)
 	}
 }

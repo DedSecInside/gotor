@@ -11,6 +11,7 @@ type Frontier struct {
 	seen     map[string]struct{}
 	inflight int
 	pending  int
+	maxPages int
 	closed   bool
 	once     sync.Once
 }
@@ -25,7 +26,7 @@ func NewFrontier(size int) *Frontier {
 func (f *Frontier) EnqueueIfNew(t Task) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.closed {
+	if f.closed || (f.maxPages > 0 && len(f.seen) >= f.maxPages) {
 		return false
 	}
 	key := t.URL.String()

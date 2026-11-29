@@ -30,6 +30,7 @@ func requestJSON(t *testing.T, method, url string, body any) (*http.Response, []
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
+	request.Header.Set("Authorization", "Bearer test-token")
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)
@@ -65,14 +66,14 @@ func waitForTerminalJob(t *testing.T, apiURL, id string) Job {
 }
 
 func TestJobControlAPICompletesCrawl(t *testing.T) {
-	t.Parallel()
+	t.Setenv("GOTOR_API_TOKEN", "test-token")
 	target := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		writer.Header().Set("Content-Type", "text/html")
 		fmt.Fprint(writer, `<html><title>API target</title><a href="mailto:api@example.com">Email</a></html>`)
 	}))
 	defer target.Close()
 
-	apiServer := httptest.NewServer(NewServer("127.0.0.1", 0).Handler())
+	apiServer := httptest.NewServer(NewConfiguredServer("127.0.0.1", 0, ServerOptions{AllowPrivate: true, TorHost: "127.0.0.1", TorPort: 9050}).Handler())
 	defer apiServer.Close()
 
 	healthResponse, healthPayload := requestJSON(t, http.MethodGet, apiServer.URL+"/_healthz", nil)
@@ -81,6 +82,7 @@ func TestJobControlAPICompletesCrawl(t *testing.T) {
 	}
 
 	response, payload := requestJSON(t, http.MethodPost, apiServer.URL+APIBasePath+"/jobs", crawl.Request{
+		AllowPrivate:      true,
 		URL:               target.URL,
 		Depth:             0,
 		UseTor:            false,
@@ -109,19 +111,20 @@ func TestJobControlAPICompletesCrawl(t *testing.T) {
 }
 
 func TestJobControlAPICancelsCrawl(t *testing.T) {
-	t.Parallel()
+	t.Setenv("GOTOR_API_TOKEN", "test-token")
 	target := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		<-request.Context().Done()
 	}))
 	defer target.Close()
 
-	apiServer := httptest.NewServer(NewServer("127.0.0.1", 0).Handler())
+	apiServer := httptest.NewServer(NewConfiguredServer("127.0.0.1", 0, ServerOptions{AllowPrivate: true, TorHost: "127.0.0.1", TorPort: 9050}).Handler())
 	defer apiServer.Close()
 
 	response, payload := requestJSON(t, http.MethodPost, apiServer.URL+APIBasePath+"/jobs", crawl.Request{
-		URL:    target.URL,
-		Depth:  0,
-		UseTor: false,
+		AllowPrivate: true,
+		URL:          target.URL,
+		Depth:        0,
+		UseTor:       false,
 	})
 	if response.StatusCode != http.StatusAccepted {
 		t.Fatalf("start job returned %d: %s", response.StatusCode, payload)
