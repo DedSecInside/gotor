@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DedSecInside/gotor/internal/netx"
-	"github.com/DedSecInside/gotor/internal/parse"
+	"github.com/DedSecInside/gotor/v4/internal/netx"
+	"github.com/DedSecInside/gotor/v4/internal/parse"
 )
 
 type Task struct {

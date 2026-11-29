@@ -5,7 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## v4.0.0 - 2026-11-29
+
+- Set `GOTOR_API_TOKEN` before starting the HTTP service and send it as a bearer token for jobs and Tor diagnostics. Select the trusted SOCKS endpoint at service startup.
+- Crawls now reject private destinations by default. Direct connections validate DNS answers and redirects. For a trusted lab, use `-allow-private` and also set `allowPrivate` on each API job.
+- API jobs now have concurrency, resource, and report retention limits. Clients should handle HTTP 429 while both job slots are occupied and HTTP 404 after a report expires.
+- Updated the HTML parser in `golang.org/x/net` to v0.62.0. Building from source requires Go 1.26 or newer. Go module consumers should import `github.com/DedSecInside/gotor/v4`.
+
+## v3.0.0
 
 ### Added
 

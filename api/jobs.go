@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DedSecInside/gotor/internal/crawl"
+	"github.com/DedSecInside/gotor/v4/internal/crawl"
 )
 
 type JobStatus string

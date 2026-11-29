@@ -1,4 +1,4 @@
-module github.com/DedSecInside/gotor
+module github.com/DedSecInside/gotor/v4
 
 go 1.26.0
 
