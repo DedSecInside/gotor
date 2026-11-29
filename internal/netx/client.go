@@ -97,7 +97,7 @@ func NewRequest(ctx context.Context, method, url, ua string) (*http.Request, err
 // agent when header rotation is explicitly enabled.
 func UserAgent(randomize bool) string {
 	if !randomize {
-		return "GoTor/3.0"
+		return "GoTor/4.0"
 	}
 
 	var value [8]byte

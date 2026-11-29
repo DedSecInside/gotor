@@ -19,8 +19,8 @@ import (
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/time/rate"
 
-	"github.com/DedSecInside/gotor/internal/netx"
-	"github.com/DedSecInside/gotor/internal/parse"
+	"github.com/DedSecInside/gotor/v4/internal/netx"
+	"github.com/DedSecInside/gotor/v4/internal/parse"
 )
 
 type Crawler struct {

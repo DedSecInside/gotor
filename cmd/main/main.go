@@ -15,11 +15,11 @@ import (
 	"syscall"
 	"text/tabwriter"
 
-	"github.com/DedSecInside/gotor/api"
-	"github.com/DedSecInside/gotor/internal/crawl"
+	"github.com/DedSecInside/gotor/v4/api"
+	"github.com/DedSecInside/gotor/v4/internal/crawl"
 )
 
-var version = "3.0.0-dev"
+var version = "4.0.0"
 
 type config struct {
 	url              string

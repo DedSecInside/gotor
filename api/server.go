@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DedSecInside/gotor/internal/crawl"
+	"github.com/DedSecInside/gotor/v4/internal/crawl"
 )
 
 const APIBasePath = "/api/v1"

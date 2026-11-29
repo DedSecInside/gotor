@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DedSecInside/gotor/internal/crawl"
+	"github.com/DedSecInside/gotor/v4/internal/crawl"
 )
 
 func TestAuthenticationAndConfiguredEndpoint(t *testing.T) {
