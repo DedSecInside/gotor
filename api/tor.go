@@ -14,18 +14,22 @@ import (
 )
 
 type TorStatus struct {
-	Configured    bool      `json:"configured"`
-	Reachable     bool      `json:"reachable"`
-	Host          string    `json:"host"`
-	Port          int       `json:"port"`
-	ConfigPath    string    `json:"configPath,omitempty"`
-	SOCKSPorts    []string  `json:"socksPorts"`
-	ControlPorts  []string  `json:"controlPorts"`
-	DataDirectory string    `json:"dataDirectory,omitempty"`
-	TorBinary     string    `json:"torBinary,omitempty"`
-	PortMatches   *bool     `json:"portMatches,omitempty"`
-	SearchedPaths []string  `json:"searchedPaths"`
-	CheckedAt     time.Time `json:"checkedAt"`
+	Configured    bool     `json:"configured"`
+	Reachable     bool     `json:"reachable"`
+	Host          string   `json:"host"`
+	Port          int      `json:"port"`
+	ConfigPath    string   `json:"configPath,omitempty"`
+	SOCKSPorts    []string `json:"socksPorts"`
+	ControlPorts  []string `json:"controlPorts"`
+	DataDirectory string   `json:"dataDirectory,omitempty"`
+	TorBinary     string   `json:"torBinary,omitempty"`
+	PortMatches   *bool    `json:"portMatches,omitempty"`
+	// Bootstrap is Tor's connection progress, read from its control port. It
+	// is nil when the progress is unknown; BootstrapError then says why.
+	Bootstrap      *TorBootstrap `json:"bootstrap,omitempty"`
+	BootstrapError string        `json:"bootstrapError,omitempty"`
+	SearchedPaths  []string      `json:"searchedPaths"`
+	CheckedAt      time.Time     `json:"checkedAt"`
 }
 
 func torConfigCandidates() []string {
@@ -170,6 +174,11 @@ func inspectTor(host string, port int) TorStatus {
 	if err == nil {
 		status.Reachable = true
 		_ = connection.Close()
+		bootstrap, bootstrapErr := queryTorBootstrap(status.ControlPorts)
+		status.Bootstrap = bootstrap
+		if bootstrapErr != nil {
+			status.BootstrapError = bootstrapErr.Error()
+		}
 	}
 	return status
 }
