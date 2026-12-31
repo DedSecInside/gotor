@@ -133,7 +133,9 @@ Completed and cancelled jobs include the available crawl report:
 ```
 
 Each page includes its `parentUrl`, crawl depth, discovered links, metadata,
-email addresses, and phone numbers when available. Skipped binary or oversized
+email addresses, phone numbers, and the addresses of wallet payment links
+(`cryptoAddresses`, keyed by scheme: `bitcoin`, `litecoin`, `monero`,
+`ethereum`, `nano`) when available. Skipped binary or oversized
 content includes `skippedReason`. Fetch failures appear in `report.errors`.
 
 ## Cancel a job

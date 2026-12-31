@@ -3,11 +3,51 @@ package parse
 import (
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 
 	"golang.org/x/net/html"
 )
+
+// paymentSchemes are the URI schemes of wallet payment links that carry an
+// address, in the form BIP 21 uses: scheme:address?amount=...
+var paymentSchemes = map[string]struct{}{
+	"bitcoin":  {},
+	"litecoin": {},
+	"monero":   {},
+	"ethereum": {},
+	"nano":     {},
+}
+
+// paymentAddressPattern is what an address in a payment link may contain: no
+// scheme uses more than letters, digits and an underscore (Nano's nano_)
+var paymentAddressPattern = regexp.MustCompile(`^[A-Za-z0-9_]{20,130}$`)
+
+// paymentAddress returns the scheme and address of a wallet payment link, or
+// false when the link is not one
+func paymentAddress(href string) (string, string, bool) {
+	scheme, rest, found := strings.Cut(href, ":")
+	if !found {
+		return "", "", false
+	}
+	scheme = strings.ToLower(scheme)
+	if _, ok := paymentSchemes[scheme]; !ok {
+		return "", "", false
+	}
+	address, _, _ := strings.Cut(strings.TrimPrefix(rest, "//"), "?")
+	if scheme == "ethereum" {
+		// EIP-681: ethereum:[pay-]address[@chain_id][/function]
+		address = strings.TrimPrefix(address, "pay-")
+		address, _, _ = strings.Cut(address, "@")
+		address, _, _ = strings.Cut(address, "/")
+	}
+	address = strings.TrimSpace(address)
+	if !paymentAddressPattern.MatchString(address) {
+		return "", "", false
+	}
+	return scheme, address, true
+}
 
 // extractLinks processes a <link> HTML node and updates the PageMeta struct accordingly.
 func extractLinks(n *html.Node, pm *PageMeta, base *url.URL) {
@@ -70,6 +110,7 @@ func walkDOM(doc *html.Node, pm *PageMeta, base *url.URL) {
 	var h1Found bool
 	emails := map[string]struct{}{}
 	phoneNumbers := map[string]struct{}{}
+	cryptoAddresses := map[string]map[string]struct{}{}
 
 	eachNode(doc, func(n *html.Node) {
 		if n.Type != html.ElementNode {
@@ -101,6 +142,13 @@ func walkDOM(doc *html.Node, pm *PageMeta, base *url.URL) {
 				value := strings.TrimSpace(href[len("tel:"):])
 				if value != "" {
 					phoneNumbers[value] = struct{}{}
+				}
+			default:
+				if scheme, address, ok := paymentAddress(href); ok {
+					if cryptoAddresses[scheme] == nil {
+						cryptoAddresses[scheme] = map[string]struct{}{}
+					}
+					cryptoAddresses[scheme][address] = struct{}{}
 				}
 			}
 
@@ -138,6 +186,15 @@ func walkDOM(doc *html.Node, pm *PageMeta, base *url.URL) {
 	}
 	sort.Strings(pm.Emails)
 	sort.Strings(pm.PhoneNumbers)
+	for scheme, addresses := range cryptoAddresses {
+		if pm.CryptoAddresses == nil {
+			pm.CryptoAddresses = map[string][]string{}
+		}
+		for address := range addresses {
+			pm.CryptoAddresses[scheme] = append(pm.CryptoAddresses[scheme], address)
+		}
+		sort.Strings(pm.CryptoAddresses[scheme])
+	}
 }
 
 // ExtractPageMeta extracts metadata from the HTTP response and parsed HTML document.

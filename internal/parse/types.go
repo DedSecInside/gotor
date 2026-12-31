@@ -29,6 +29,9 @@ type PageMeta struct {
 	Favicons     []string `json:"favicons,omitempty"`
 	Emails       []string `json:"emails,omitempty"`
 	PhoneNumbers []string `json:"phoneNumbers,omitempty"`
+	// CryptoAddresses lists the addresses of wallet payment links (bitcoin:,
+	// litecoin:, monero:, ethereum:, nano:), keyed by the link's scheme
+	CryptoAddresses map[string][]string `json:"cryptoAddresses,omitempty"`
 }
 
 func (pm PageMeta) String() string {
