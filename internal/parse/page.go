@@ -35,12 +35,27 @@ func paymentAddress(href string) (string, string, bool) {
 	if _, ok := paymentSchemes[scheme]; !ok {
 		return "", "", false
 	}
-	address, _, _ := strings.Cut(strings.TrimPrefix(rest, "//"), "?")
+	address, query, _ := strings.Cut(strings.TrimPrefix(rest, "//"), "?")
 	if scheme == "ethereum" {
-		// EIP-681: ethereum:[pay-]address[@chain_id][/function]
-		address = strings.TrimPrefix(address, "pay-")
-		address, _, _ = strings.Cut(address, "@")
-		address, _, _ = strings.Cut(address, "/")
+		// EIP-681: ethereum:[pay-]target[@chain_id][/function][?params]
+		target := strings.TrimPrefix(address, "pay-")
+		target, function, _ := strings.Cut(target, "/")
+		target, _, _ = strings.Cut(target, "@")
+		switch function {
+		case "":
+			address = target
+		case "transfer":
+			// a token transfer names the token contract as its target; the
+			// wallet that is paid is the address parameter
+			params, err := url.ParseQuery(query)
+			if err != nil {
+				return "", "", false
+			}
+			address = params.Get("address")
+		default:
+			// another contract call: the target is a contract, not a wallet
+			return "", "", false
+		}
 	}
 	address = strings.TrimSpace(address)
 	if !paymentAddressPattern.MatchString(address) {
