@@ -3,11 +3,66 @@ package parse
 import (
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 
 	"golang.org/x/net/html"
 )
+
+// paymentSchemes are the URI schemes of wallet payment links that carry an
+// address, in the form BIP 21 uses: scheme:address?amount=...
+var paymentSchemes = map[string]struct{}{
+	"bitcoin":  {},
+	"litecoin": {},
+	"monero":   {},
+	"ethereum": {},
+	"nano":     {},
+}
+
+// paymentAddressPattern is what an address in a payment link may contain: no
+// scheme uses more than letters, digits and an underscore (Nano's nano_)
+var paymentAddressPattern = regexp.MustCompile(`^[A-Za-z0-9_]{20,130}$`)
+
+// paymentAddress returns the scheme and address of a wallet payment link, or
+// false when the link is not one
+func paymentAddress(href string) (string, string, bool) {
+	scheme, rest, found := strings.Cut(href, ":")
+	if !found {
+		return "", "", false
+	}
+	scheme = strings.ToLower(scheme)
+	if _, ok := paymentSchemes[scheme]; !ok {
+		return "", "", false
+	}
+	address, query, _ := strings.Cut(strings.TrimPrefix(rest, "//"), "?")
+	if scheme == "ethereum" {
+		// EIP-681: ethereum:[pay-]target[@chain_id][/function][?params]
+		target := strings.TrimPrefix(address, "pay-")
+		target, function, _ := strings.Cut(target, "/")
+		target, _, _ = strings.Cut(target, "@")
+		switch function {
+		case "":
+			address = target
+		case "transfer":
+			// a token transfer names the token contract as its target; the
+			// wallet that is paid is the address parameter
+			params, err := url.ParseQuery(query)
+			if err != nil {
+				return "", "", false
+			}
+			address = params.Get("address")
+		default:
+			// another contract call: the target is a contract, not a wallet
+			return "", "", false
+		}
+	}
+	address = strings.TrimSpace(address)
+	if !paymentAddressPattern.MatchString(address) {
+		return "", "", false
+	}
+	return scheme, address, true
+}
 
 // extractLinks processes a <link> HTML node and updates the PageMeta struct accordingly.
 func extractLinks(n *html.Node, pm *PageMeta, base *url.URL) {
@@ -65,11 +120,40 @@ func extractMeta(n *html.Node, pm *PageMeta) {
 	}
 }
 
+// collectLinkTarget records the email address, phone number or wallet address
+// that an <a href> points to
+func collectLinkTarget(href string, emails, phoneNumbers map[string]struct{}, cryptoAddresses map[string]map[string]struct{}) {
+	lowerHref := strings.ToLower(href)
+	switch {
+	case strings.HasPrefix(lowerHref, "mailto:"):
+		value := strings.TrimSpace(href[len("mailto:"):])
+		if query := strings.IndexByte(value, '?'); query >= 0 {
+			value = value[:query]
+		}
+		if value != "" {
+			emails[value] = struct{}{}
+		}
+	case strings.HasPrefix(lowerHref, "tel:"):
+		value := strings.TrimSpace(href[len("tel:"):])
+		if value != "" {
+			phoneNumbers[value] = struct{}{}
+		}
+	default:
+		if scheme, address, ok := paymentAddress(href); ok {
+			if cryptoAddresses[scheme] == nil {
+				cryptoAddresses[scheme] = map[string]struct{}{}
+			}
+			cryptoAddresses[scheme][address] = struct{}{}
+		}
+	}
+}
+
 // walkDOM traverses the HTML node tree and extracts metadata into the PageMeta struct.
 func walkDOM(doc *html.Node, pm *PageMeta, base *url.URL) {
 	var h1Found bool
 	emails := map[string]struct{}{}
 	phoneNumbers := map[string]struct{}{}
+	cryptoAddresses := map[string]map[string]struct{}{}
 
 	eachNode(doc, func(n *html.Node) {
 		if n.Type != html.ElementNode {
@@ -86,23 +170,7 @@ func walkDOM(doc *html.Node, pm *PageMeta, base *url.URL) {
 
 		case "a":
 			href, _ := getAttr(n, "href")
-			href = strings.TrimSpace(href)
-			lowerHref := strings.ToLower(href)
-			switch {
-			case strings.HasPrefix(lowerHref, "mailto:"):
-				value := strings.TrimSpace(href[len("mailto:"):])
-				if query := strings.IndexByte(value, '?'); query >= 0 {
-					value = value[:query]
-				}
-				if value != "" {
-					emails[value] = struct{}{}
-				}
-			case strings.HasPrefix(lowerHref, "tel:"):
-				value := strings.TrimSpace(href[len("tel:"):])
-				if value != "" {
-					phoneNumbers[value] = struct{}{}
-				}
-			}
+			collectLinkTarget(strings.TrimSpace(href), emails, phoneNumbers, cryptoAddresses)
 
 		case "title":
 			if pm.Title == "" {
@@ -138,6 +206,23 @@ func walkDOM(doc *html.Node, pm *PageMeta, base *url.URL) {
 	}
 	sort.Strings(pm.Emails)
 	sort.Strings(pm.PhoneNumbers)
+	pm.CryptoAddresses = sortedAddresses(cryptoAddresses)
+}
+
+// sortedAddresses turns the collected wallet addresses into sorted lists, or
+// nil when the page had none
+func sortedAddresses(cryptoAddresses map[string]map[string]struct{}) map[string][]string {
+	if len(cryptoAddresses) == 0 {
+		return nil
+	}
+	result := make(map[string][]string, len(cryptoAddresses))
+	for scheme, addresses := range cryptoAddresses {
+		for address := range addresses {
+			result[scheme] = append(result[scheme], address)
+		}
+		sort.Strings(result[scheme])
+	}
+	return result
 }
 
 // ExtractPageMeta extracts metadata from the HTTP response and parsed HTML document.
