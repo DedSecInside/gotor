@@ -154,3 +154,5 @@ Errors use the following shape:
 ```
 
 Invalid input returns `400`. Missing or invalid credentials return `401`. Unknown job IDs return `404`. Active job saturation returns `429`.
+
+> **Note:** `cryptoAddresses` values are copied verbatim from the onion service descriptor and are not verified. GoTor does not check that an address belongs to the service operator or that it is well-formed, so do not send funds to an address from this field without confirming it through a trusted channel.
