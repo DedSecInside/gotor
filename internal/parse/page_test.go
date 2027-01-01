@@ -119,3 +119,32 @@ func TestExtractPageMetaOmitsCryptoAddressesWithoutPaymentLinks(t *testing.T) {
 		t.Fatalf("empty crypto addresses should be omitted: %s", metadata.String())
 	}
 }
+
+func TestPaymentAddressNormalizesLinks(t *testing.T) {
+	t.Parallel()
+	const (
+		bitcoin  = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq"
+		litecoin = "ltc1qw508d6qejxtdg4y5r3zarvary0c5xw7kgmn4n9"
+		base58   = "1BVBMSEYSTWETQTFN5AU4M4GFG7XJANVN2"
+		token    = "0x89d24A6b4CcB1B6fAA2625fE562bDD9a23260359"
+		wallet   = "0x8e23Ee67d1332aD560396262C48ffbB01f93d052"
+	)
+	for href, want := range map[string]string{
+		"BITCOIN:" + strings.ToUpper(bitcoin):                           bitcoin,
+		"litecoin:" + strings.ToUpper(litecoin):                         litecoin,
+		"bitcoin:" + base58:                                             base58,
+		"ethereum:" + wallet:                                            wallet,
+		"bitcoin:" + bitcoin + "#donate":                                bitcoin,
+		"bitcoin:" + bitcoin + "/":                                      bitcoin,
+		"bitcoin:" + bitcoin + "/?amount=1":                             bitcoin,
+		"bitcoin:" + bitcoin + "?amount=1#x":                            bitcoin,
+		"ethereum:" + wallet + "@1/":                                    wallet,
+		"ethereum:" + token + "/transfer?address=" + wallet + "#donate": wallet,
+		"ethereum:" + token + "/transfer/?address=" + wallet:            wallet,
+	} {
+		_, got, ok := paymentAddress(href)
+		if !ok || got != want {
+			t.Errorf("paymentAddress(%q) = %q, %v; want %q", href, got, ok, want)
+		}
+	}
+}
