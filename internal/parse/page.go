@@ -35,7 +35,9 @@ func paymentAddress(href string) (string, string, bool) {
 	if _, ok := paymentSchemes[scheme]; !ok {
 		return "", "", false
 	}
+	rest, _, _ = strings.Cut(rest, "#")
 	address, query, _ := strings.Cut(strings.TrimPrefix(rest, "//"), "?")
+	address = strings.TrimSuffix(address, "/")
 	if scheme == "ethereum" {
 		// EIP-681: ethereum:[pay-]target[@chain_id][/function][?params]
 		target := strings.TrimPrefix(address, "pay-")
@@ -61,7 +63,27 @@ func paymentAddress(href string) (string, string, bool) {
 	if !paymentAddressPattern.MatchString(address) {
 		return "", "", false
 	}
-	return scheme, address, true
+	return scheme, normalizeAddress(scheme, address), true
+}
+
+// bech32Prefixes are how the bech32 addresses of a scheme start
+var bech32Prefixes = map[string]string{
+	"bitcoin":  "bc1",
+	"litecoin": "ltc1",
+}
+
+// normalizeAddress lowercases a bech32 address written all in uppercase, as in
+// QR-style links, so that both spellings are listed once. Other formats are
+// case-sensitive or use case as a checksum, so they are returned as written.
+func normalizeAddress(scheme, address string) string {
+	prefix, ok := bech32Prefixes[scheme]
+	if !ok || address != strings.ToUpper(address) {
+		return address
+	}
+	if lower := strings.ToLower(address); strings.HasPrefix(lower, prefix) {
+		return lower
+	}
+	return address
 }
 
 // extractLinks processes a <link> HTML node and updates the PageMeta struct accordingly.
