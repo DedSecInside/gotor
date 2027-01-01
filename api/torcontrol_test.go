@@ -118,14 +118,14 @@ func TestControlEndpointsKeepOnlyLoopback(t *testing.T) {
 
 func TestQueryTorBootstrapWithoutAuthentication(t *testing.T) {
 	fake := startFakeControlPort(t, func(command string) []string {
-		switch {
-		case command == "PROTOCOLINFO 1":
+		switch command {
+		case "PROTOCOLINFO 1":
 			return []string{"250-PROTOCOLINFO 1", "250-AUTH METHODS=NULL", `250-VERSION Tor="0.4.9.11"`, "250 OK"}
-		case command == "AUTHENTICATE":
+		case "AUTHENTICATE":
 			return []string{"250 OK"}
-		case command == "GETINFO status/bootstrap-phase":
+		case "GETINFO status/bootstrap-phase":
 			return bootstrapReply(`NOTICE BOOTSTRAP PROGRESS=100 TAG=done SUMMARY="Done"`)
-		case command == "QUIT":
+		case "QUIT":
 			return []string{"250 closing connection"}
 		}
 		return []string{"510 Unrecognized command"}

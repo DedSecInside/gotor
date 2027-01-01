@@ -1,0 +1,54 @@
+name: Publish image
+
+on:
+  push:
+    tags: [ "v*.*.*" ]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: ./.github/workflows/go.yml
+
+  publish:
+    name: Publish to GHCR
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/dedsecinside/gotor
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Check the tag matches the program version
+      run: grep -qxF "var version = \"${GITHUB_REF_NAME#v}\"" cmd/main/main.go
+
+    - name: Build
+      run: |
+        docker build \
+          --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+          --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+          --label "org.opencontainers.image.version=${GITHUB_REF_NAME#v}" \
+          --tag "${IMAGE}:${GITHUB_REF_NAME#v}" .
+
+    - name: Check non-root user and probes
+      run: scripts/smoke-image.sh "${IMAGE}:${GITHUB_REF_NAME#v}"
+
+    - name: Log in to GHCR
+      run: echo "${GITHUB_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Push
+      run: |
+        docker push "${IMAGE}:${GITHUB_REF_NAME#v}"
+        # A pre-release such as v5.0.0-rc.1 does not move latest.
+        if [[ "${GITHUB_REF_NAME}" != *-* ]]; then
+          docker tag "${IMAGE}:${GITHUB_REF_NAME#v}" "${IMAGE}:latest"
+          docker push "${IMAGE}:latest"
+        fi
