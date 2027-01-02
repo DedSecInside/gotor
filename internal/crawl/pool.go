@@ -14,8 +14,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/charset"
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/time/rate"
 
@@ -420,13 +422,34 @@ func (c *Crawler) storeSkippedPage(task Task, metadata parse.PageMeta, reason st
 	})
 }
 
+// decodeHTML converts a page to UTF-8, which html.Parse requires. The encoding
+// comes from a byte order mark, the Content-Type header or a <meta> tag, in
+// that order.
+func decodeHTML(body []byte, contentType string) ([]byte, error) {
+	encoding, name, certain := charset.DetermineEncoding(body, contentType)
+	// windows-1252 is also the fallback when the first 1024 bytes declare
+	// nothing and are all ASCII, so check the whole page for UTF-8 first.
+	if !certain && name == "windows-1252" && utf8.Valid(body) {
+		return body, nil
+	}
+	decoded, err := encoding.NewDecoder().Bytes(body)
+	if err != nil {
+		return nil, err
+	}
+	return bytes.TrimPrefix(decoded, []byte("\uFEFF")), nil
+}
+
 func analyzeHTMLPage(
 	task Task,
 	response *http.Response,
 	body []byte,
 	reportBudget int,
 ) (PageResult, []*url.URL, error) {
-	doc, err := html.Parse(bytes.NewReader(body))
+	decoded, err := decodeHTML(body, response.Header.Get("Content-Type"))
+	if err != nil {
+		return PageResult{}, nil, fmt.Errorf("decode HTML: %w", err)
+	}
+	doc, err := html.Parse(bytes.NewReader(decoded))
 	if err != nil {
 		return PageResult{}, nil, fmt.Errorf("parse HTML: %w", err)
 	}
