@@ -53,6 +53,18 @@ func (c *Crawler) checkRobots(ctx context.Context, target *url.URL) error {
 	if c.opts.IgnoreRobots {
 		return nil
 	}
+	entry, err := c.robotsFor(ctx, target)
+	if err != nil {
+		return err
+	}
+	if !entry.rules.Allowed(target) {
+		return errRobotsDisallowed
+	}
+	return nil
+}
+
+// robotsFor returns the robots.txt of target's origin, fetching it once.
+func (c *Crawler) robotsFor(ctx context.Context, target *url.URL) (*robotsEntry, error) {
 	origin := strings.ToLower(target.Scheme + "://" + target.Host)
 
 	c.robots.mu.Lock()
@@ -70,23 +82,22 @@ func (c *Crawler) checkRobots(ctx context.Context, target *url.URL) error {
 		select {
 		case <-entry.ready:
 		case <-ctx.Done():
-			return ctx.Err()
+			return nil, ctx.Err()
 		}
 	} else {
 		entry.rules, entry.err = c.fetchRobots(ctx, origin)
 		// The first page waits its turn after this request.
 		c.gateFor(target.Hostname()).postpone(c.opts.PerHostDelay)
 		close(entry.ready)
-		c.robots.retain(origin, entry)
+		if entry.err != nil && ctx.Err() != nil {
+			// The caller ran out of time, which says nothing about the site.
+			c.robots.forget(origin)
+		} else {
+			c.robots.retain(origin, entry)
+		}
 	}
 
-	if entry.err != nil {
-		return entry.err
-	}
-	if !entry.rules.Allowed(target) {
-		return errRobotsDisallowed
-	}
-	return nil
+	return entry, entry.err
 }
 
 // retain counts a fetched entry, and starts the cache again when it is full.
@@ -100,6 +111,12 @@ func (r *robotsCache) retain(origin string, entry *robotsEntry) {
 		r.used = 0
 	}
 	r.used += size
+}
+
+func (r *robotsCache) forget(origin string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.entries, origin)
 }
 
 func (c *Crawler) fetchRobots(ctx context.Context, origin string) (robots.Rules, error) {

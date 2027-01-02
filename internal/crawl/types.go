@@ -37,6 +37,7 @@ type Options struct {
 	AllowNonHTML       bool          // parse content without an HTML content type
 	RandomizeUserAgent bool          // rotate a small set of browser user agents
 	IgnoreRobots       bool          // crawl pages that robots.txt disallows
+	UseSitemaps        bool          // also start from the pages in the site's sitemaps
 }
 
 // PageResult is the stable, machine-readable representation of one crawled page.
@@ -88,6 +89,7 @@ type Request struct {
 	AllowNonHTML      bool    `json:"allowNonHtml,omitempty"`
 	RandomizeHeaders  bool    `json:"randomizeHeaders,omitempty"`
 	IgnoreRobots      bool    `json:"ignoreRobots,omitempty"`
+	UseSitemaps       bool    `json:"useSitemaps,omitempty"`
 }
 
 func (r Request) options() Options {
@@ -131,6 +133,7 @@ func (r Request) options() Options {
 		AllowNonHTML:       r.AllowNonHTML,
 		RandomizeUserAgent: r.RandomizeHeaders,
 		IgnoreRobots:       r.IgnoreRobots,
+		UseSitemaps:        r.UseSitemaps,
 	}
 }
 
@@ -211,7 +214,12 @@ func ExecuteLimited(ctx context.Context, request Request, maxPages, reportBytes 
 		return report, &InvalidSeedError{URL: request.URL}
 	}
 
-	err = crawler.Run(ctx)
+	if opts.UseSitemaps {
+		err = crawler.seedFromSitemaps(ctx, request.URL)
+	}
+	if err == nil {
+		err = crawler.Run(ctx)
+	}
 	report.Pages, report.Errors = crawler.store.snapshot()
 	report.DurationMS = time.Since(startedAt).Milliseconds()
 	return report, err

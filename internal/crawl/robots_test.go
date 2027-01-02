@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -224,5 +225,26 @@ func TestRobotsCacheStaysBounded(t *testing.T) {
 		if cache.entries[origin] != entry || cache.used > maxRobotsCacheBytes || len(cache.entries) > 5 {
 			t.Fatalf("after %d: %d entries use %d bytes", index, len(cache.entries), cache.used)
 		}
+	}
+}
+
+func TestRobotsRetriedAfterCallerTimeout(t *testing.T) {
+	t.Parallel()
+	site := newRobotsSite(t, http.StatusOK, "", nil)
+	crawler, err := NewCrawler(context.Background(), Options{AllowPrivate: true}, false, "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := url.Parse(site.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expired, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := crawler.checkRobots(expired, target); err == nil {
+		t.Fatal("expected an error from the expired context")
+	}
+	if err := crawler.checkRobots(context.Background(), target); err != nil {
+		t.Fatalf("earlier timeout was remembered: %v", err)
 	}
 }

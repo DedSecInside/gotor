@@ -71,7 +71,8 @@ configuration uses `auto` or a Unix socket.
   "maxResponseBytes": 5242880,
   "allowNonHtml": false,
   "randomizeHeaders": true,
-  "ignoreRobots": false
+  "ignoreRobots": false,
+  "useSitemaps": false
 }
 ```
 
@@ -87,6 +88,10 @@ own policy for resolved addresses.
 
 Jobs follow each site's `robots.txt` unless `ignoreRobots` is `true`.
 Each `robots.txt` request counts towards the rate limit.
+
+With `useSitemaps`, the job also starts from up to 512 pages in the root site's
+sitemaps, or half of `queueSize` if that is lower. They have depth `0` and no
+`parentUrl`. Sitemaps that cannot be read appear in `report.errors`.
 
 ### Service limits
 
