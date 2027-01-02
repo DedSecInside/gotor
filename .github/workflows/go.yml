@@ -1,6 +1,5 @@
-# This workflow will build a golang project
-# For more information see: https://docs.github.com/en/actions/automating-builds-and-tests/building-and-testing-go
-
+# Checks for every change. The release workflow also runs these before it
+# publishes an image.
 name: Go checks
 
 on:
@@ -8,21 +7,31 @@ on:
     branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
+  workflow_call:
+  schedule:
+    # Weekly, to catch vulnerabilities disclosed since the last change.
+    - cron: "17 6 * * 1"
 
 permissions:
   contents: read
 
 jobs:
   build:
+    # Branch protection requires this check by name.
     name: Go Checks
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
 
     - name: Set up Go
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
-        go-version-file: go.mod
+        # The latest patch release. go.mod names only the minimum version,
+        # which has known standard library vulnerabilities.
+        go-version: "1.26.x"
+        check-latest: true
         cache: true
 
     - name: Format
@@ -31,8 +40,30 @@ jobs:
     - name: Vet
       run: go vet ./...
 
+    - name: Lint
+      uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
+      with:
+        version: v2.16.0
+
     - name: Test with race detector
       run: go test -race -coverprofile=coverage.out ./...
 
     - name: Build
       run: go build -trimpath ./cmd/main
+
+    - name: Scan for known vulnerabilities
+      run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  image:
+    name: Container image
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Build
+      run: docker build --tag gotor:ci .
+
+    - name: Check non-root user and probes
+      run: scripts/smoke-image.sh gotor:ci

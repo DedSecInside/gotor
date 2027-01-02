@@ -132,6 +132,9 @@ export GOTOR_API_TOKEN="$(openssl rand -hex 32)"
 docker run --rm -e GOTOR_API_TOKEN -p 127.0.0.1:8081:8081 gotor
 ```
 
+Each release tag also publishes a `linux/amd64` image to
+`ghcr.io/dedsecinside/gotor`, tagged with the version and `latest`.
+
 If the container needs a Tor proxy, attach it to the relevant network and pass
 `-socks5-host` when overriding the image command.
 
@@ -141,6 +144,11 @@ If the container needs a Tor proxy, attach it to the relevant network and pass
 go fmt ./...
 go vet ./...
 go test -race ./...
+golangci-lint run
+go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+scripts/smoke-image.sh gotor   # after docker build -t gotor .
 ```
+
+CI runs the same checks. Linting uses golangci-lint v2.16.0.
 
 GoTor is licensed under the GNU General Public License. See [LICENSE](LICENSE).

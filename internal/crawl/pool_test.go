@@ -119,8 +119,7 @@ func TestPerHostParallelLimit(t *testing.T) {
 	t.Parallel()
 	var active int32
 	var maximum int32
-	var server *httptest.Server
-	server = httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.URL.Path == "/" {
 			writer.Header().Set("Content-Type", "text/html")
 			fmt.Fprint(writer, `<a href="/a">A</a><a href="/b">B</a><a href="/c">C</a>`)
