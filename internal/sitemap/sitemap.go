@@ -32,43 +32,27 @@ var (
 //
 // Locations read before an error have already been visited.
 func Read(body io.Reader, limit int64, visit func(location string, index bool) bool) error {
-	compressed := &limitedReader{reader: body, left: limit}
-	buffered := bufio.NewReader(compressed)
-	plain := &limitedReader{reader: buffered, left: limit}
-	if magic, _ := buffered.Peek(2); string(magic) == "\x1f\x8b" {
-		unzipped, err := gzip.NewReader(buffered)
-		if err != nil {
-			return fmt.Errorf("decompress sitemap: %w", err)
-		}
-		plain.reader = unzipped
+	plain, err := decompress(body, limit)
+	if err != nil {
+		return err
 	}
-
 	decoder := xml.NewDecoder(plain)
 	decoder.Strict = false // tolerate unescaped "&" in URLs
 	decoder.CharsetReader = charset.NewReaderLabel
 
-	var path []string
+	var path []string // the open elements
 	var location strings.Builder
 	for {
 		token, err := decoder.Token()
-		if err == io.EOF && len(path) == 0 {
-			return ErrNotSitemap // no root element
-		}
 		if err != nil {
-			if errors.Is(err, ErrTooLarge) {
-				return ErrTooLarge
-			}
-			return fmt.Errorf("parse sitemap: %w", err)
+			return tokenError(err, len(path) > 0)
 		}
 
 		switch token := token.(type) {
 		case xml.StartElement:
 			path = append(path, token.Name.Local)
-			if len(path) == 1 && path[0] != "urlset" && path[0] != "sitemapindex" {
-				return ErrNotSitemap
-			}
-			if len(path) > maxDepth {
-				return errors.New("parse sitemap: too many nested elements")
+			if err := checkPath(path); err != nil {
+				return err
 			}
 			location.Reset()
 		case xml.CharData:
@@ -76,11 +60,9 @@ func Read(body io.Reader, limit int64, visit func(location string, index bool) b
 				location.Write(token)
 			}
 		case xml.EndElement:
-			if isLocation(path) {
-				value := strings.TrimSpace(location.String())
-				if value != "" && !visit(value, path[0] == "sitemapindex") {
-					return nil
-				}
+			value := strings.TrimSpace(location.String())
+			if isLocation(path) && value != "" && !visit(value, path[0] == "sitemapindex") {
+				return nil
 			}
 			path = path[:len(path)-1]
 			if len(path) == 0 {
@@ -88,6 +70,40 @@ func Read(body io.Reader, limit int64, visit func(location string, index bool) b
 			}
 		}
 	}
+}
+
+// decompress limits body, and unzips it if it starts like a gzip file.
+func decompress(body io.Reader, limit int64) (io.Reader, error) {
+	buffered := bufio.NewReader(&limitedReader{reader: body, left: limit})
+	if magic, _ := buffered.Peek(2); string(magic) != "\x1f\x8b" {
+		return buffered, nil
+	}
+	unzipped, err := gzip.NewReader(buffered)
+	if err != nil {
+		return nil, fmt.Errorf("decompress sitemap: %w", err)
+	}
+	return &limitedReader{reader: unzipped, left: limit}, nil
+}
+
+func tokenError(err error, started bool) error {
+	switch {
+	case err == io.EOF && !started:
+		return ErrNotSitemap // no root element
+	case errors.Is(err, ErrTooLarge):
+		return ErrTooLarge
+	}
+	return fmt.Errorf("parse sitemap: %w", err)
+}
+
+// checkPath rejects other documents and hostile nesting.
+func checkPath(path []string) error {
+	if path[0] != "urlset" && path[0] != "sitemapindex" {
+		return ErrNotSitemap
+	}
+	if len(path) > maxDepth {
+		return errors.New("parse sitemap: too many nested elements")
+	}
+	return nil
 }
 
 // isLocation excludes extensions such as <image:loc> inside <image:image>.

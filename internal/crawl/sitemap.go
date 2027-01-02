@@ -20,6 +20,15 @@ const (
 	sitemapTimeout = time.Minute
 )
 
+// sitemapSearch is the state of reading one site's sitemaps.
+type sitemapSearch struct {
+	crawler *Crawler
+	root    *url.URL
+	files   []*url.URL // sitemaps to read, which grows with each index
+	known   map[string]bool
+	left    int // how many more pages may be queued
+}
+
 // seedFromSitemaps queues the pages that the sitemaps of root's site list, at
 // depth 0. Sitemaps come from robots.txt, or else from /sitemap.xml.
 //
@@ -33,58 +42,14 @@ func (c *Crawler) seedFromSitemaps(ctx context.Context, rawRoot string) error {
 	ctx, cancel := context.WithTimeout(ctx, sitemapTimeout)
 	defer cancel()
 
-	var files []*url.URL
-	known := map[string]bool{}
-	addFile := func(base *url.URL, location string) {
-		file, err := base.Parse(location)
-		if err != nil {
-			return
-		}
-		file.Fragment = ""
-		if len(files) < maxSitemapFiles && !known[file.String()] {
-			known[file.String()] = true
-			files = append(files, file)
-		}
-	}
+	search := &sitemapSearch{crawler: c, root: root, known: map[string]bool{}, left: c.sitemapPageLimit()}
+	guessed := search.findFiles(ctx)
 
-	guessed := false
-	if entry, err := c.robotsFor(ctx, root); err == nil {
-		for _, location := range entry.rules.Sitemaps {
-			addFile(root, location)
-		}
-	}
-	if len(files) == 0 {
-		guessed = true
-		addFile(root, "/sitemap.xml")
-	}
-
-	// Leave room for the links that pages contain.
-	left := c.opts.QueueSize
-	if c.opts.MaxPages > 0 {
-		left = min(left, c.opts.MaxPages)
-	}
-	left = max(left/2, 1)
-
-	added := 0
-	rootKey := pageKey(root)
-	// files grows while sitemap indexes are read.
-	for next := 0; next < len(files) && left > 0; next++ {
-		file := files[next]
+	// Stop when out of time, because the other files would fail too.
+	for next := 0; next < len(search.files) && search.left > 0 && ctx.Err() == nil; next++ {
+		file := search.files[next]
 		err := c.readSitemap(ctx, file, func(location string, index bool) bool {
-			if index {
-				addFile(file, location)
-				return len(files) < maxSitemapFiles
-			}
-			page, err := file.Parse(location)
-			if err != nil || siteName(page) != siteName(root) || pageKey(page) == rootKey {
-				return true
-			}
-			page.Fragment = ""
-			if c.Seed(page.String()) > 0 {
-				added++
-				left--
-			}
-			return left > 0
+			return search.visit(file, location, index)
 		})
 		if err == nil {
 			continue
@@ -96,12 +61,60 @@ func (c *Crawler) seedFromSitemaps(ctx context.Context, rawRoot string) error {
 		if err := c.store.addError(Task{URL: file}, fmt.Errorf("sitemap: %w", err)); err != nil {
 			return err
 		}
-		if ctx.Err() != nil {
-			break // out of time, so the other files would fail too
+	}
+	slog.Info("sitemap discovery finished", "files", len(search.files), "limit_reached", search.left == 0)
+	return nil
+}
+
+// sitemapPageLimit leaves room in the queue for the links that pages contain.
+func (c *Crawler) sitemapPageLimit() int {
+	limit := c.opts.QueueSize
+	if c.opts.MaxPages > 0 {
+		limit = min(limit, c.opts.MaxPages)
+	}
+	return max(limit/2, 1)
+}
+
+// findFiles adds the site's sitemaps, and reports whether it had to guess.
+func (s *sitemapSearch) findFiles(ctx context.Context) bool {
+	if entry, err := s.crawler.robotsFor(ctx, s.root); err == nil {
+		for _, location := range entry.rules.Sitemaps {
+			s.addFile(s.root, location)
 		}
 	}
-	slog.Info("sitemap discovery finished", "pages", added, "limit_reached", left == 0)
-	return nil
+	if len(s.files) > 0 {
+		return false
+	}
+	s.addFile(s.root, "/sitemap.xml")
+	return true
+}
+
+func (s *sitemapSearch) addFile(base *url.URL, location string) {
+	file, err := base.Parse(location)
+	if err != nil {
+		return
+	}
+	file.Fragment = ""
+	if len(s.files) < maxSitemapFiles && !s.known[file.String()] {
+		s.known[file.String()] = true
+		s.files = append(s.files, file)
+	}
+}
+
+// visit handles one location in file, and returns false when no more are
+// needed.
+func (s *sitemapSearch) visit(file *url.URL, location string, index bool) bool {
+	if index {
+		s.addFile(file, location)
+		return len(s.files) < maxSitemapFiles
+	}
+	page, err := file.Parse(location)
+	if err != nil || siteName(page) != siteName(s.root) || pageKey(page) == pageKey(s.root) {
+		return true
+	}
+	page.Fragment = ""
+	s.left -= s.crawler.Seed(page.String())
+	return s.left > 0
 }
 
 func (c *Crawler) readSitemap(ctx context.Context, file *url.URL, visit func(string, bool) bool) error {
