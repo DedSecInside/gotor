@@ -118,7 +118,9 @@ func serveSOCKSFixture(ln net.Listener) error {
 		return err
 	}
 	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(3 * time.Second))
+	if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		return err
+	}
 	reader := bufio.NewReader(conn)
 	// Go's SOCKS dialer offers one method, anonymous authentication.
 	var greeting [3]byte

@@ -1,0 +1,13 @@
+version: "2"
+
+linters:
+  # The standard set: errcheck, govet, ineffassign, staticcheck and unused.
+  default: standard
+  exclusions:
+    presets:
+      # Unchecked Close, Flush and Print calls.
+      - std-error-handling
+    rules:
+      # These errors are shown to API users as full sentences.
+      - path: api/torcontrol\.go
+        text: "ST1005:"

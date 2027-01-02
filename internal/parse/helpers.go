@@ -2,16 +2,11 @@ package parse
 
 import (
 	"bytes"
-	"io"
 	"net/url"
 	"strings"
 
 	"golang.org/x/net/html"
 )
-
-func parseHTML(body io.Reader) (*html.Node, error) {
-	return html.Parse(body)
-}
 
 func getAttr(n *html.Node, key string) (string, bool) {
 	for _, a := range n.Attr {
