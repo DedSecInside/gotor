@@ -92,6 +92,7 @@ job must also send `"allowPrivate": true`.
 -per-host-delay MS        Delay between requests to one host
 -max-response-bytes N     Largest response parsed in memory (default 5 MiB)
 -randomize-headers        Rotate browser user-agent headers
+-ignore-robots            Crawl pages that robots.txt disallows
 -allow-private            Permit private-network crawling for a trusted lab
 -allow-non-html           Attempt to parse non-HTML responses
 -socks5-host HOST         Tor SOCKS5 host (default 127.0.0.1)
@@ -105,6 +106,21 @@ job must also send `"allowPrivate": true`.
 GoTor skips oversized and non-HTML bodies by default but records those pages
 and the skip reason in the report. Per-page failures are also returned without
 discarding successful results.
+
+## robots.txt
+
+GoTor follows each site's `robots.txt` by default, for clearnet and onion sites
+alike. It obeys the rules for `gotor`, or for `*` when there are none, even with
+`-randomize-headers`. Redirects are checked too.
+
+- Disallowed pages are not fetched. They appear in the report with status `0`
+  and a skip reason.
+- A missing `robots.txt` (any 4xx status) allows the whole site. A server error
+  (5xx) skips the site, as RFC 9309 requires.
+- `Crawl-delay` is not applied. Use `-per-host-delay` instead.
+
+Use `-ignore-robots`, or `"ignoreRobots": true` in an API job, when you are
+authorized to crawl a site regardless.
 
 ## Container
 

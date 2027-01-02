@@ -36,6 +36,7 @@ type Options struct {
 	MaxResponseBytes   int64         // maximum response body read into memory
 	AllowNonHTML       bool          // parse content without an HTML content type
 	RandomizeUserAgent bool          // rotate a small set of browser user agents
+	IgnoreRobots       bool          // crawl pages that robots.txt disallows
 }
 
 // PageResult is the stable, machine-readable representation of one crawled page.
@@ -86,6 +87,7 @@ type Request struct {
 	MaxResponseBytes  int64   `json:"maxResponseBytes,omitempty"`
 	AllowNonHTML      bool    `json:"allowNonHtml,omitempty"`
 	RandomizeHeaders  bool    `json:"randomizeHeaders,omitempty"`
+	IgnoreRobots      bool    `json:"ignoreRobots,omitempty"`
 }
 
 func (r Request) options() Options {
@@ -128,6 +130,7 @@ func (r Request) options() Options {
 		MaxResponseBytes:   maxResponseBytes,
 		AllowNonHTML:       r.AllowNonHTML,
 		RandomizeUserAgent: r.RandomizeHeaders,
+		IgnoreRobots:       r.IgnoreRobots,
 	}
 }
 

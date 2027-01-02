@@ -38,6 +38,7 @@ type config struct {
 	maxResponseBytes int64
 	allowNonHTML     bool
 	randomizeHeaders bool
+	ignoreRobots     bool
 	serve            bool
 	serverHost       string
 	serverPort       int
@@ -64,6 +65,7 @@ func parseFlags() config {
 	flag.Int64Var(&value.maxResponseBytes, "max-response-bytes", 5*1024*1024, "largest response body to parse")
 	flag.BoolVar(&value.allowNonHTML, "allow-non-html", false, "attempt to parse non-HTML responses")
 	flag.BoolVar(&value.randomizeHeaders, "randomize-headers", false, "rotate browser user-agent headers")
+	flag.BoolVar(&value.ignoreRobots, "ignore-robots", false, "crawl pages that robots.txt disallows")
 	flag.BoolVar(&value.serve, "s", false, "run the job-control HTTP API")
 	flag.StringVar(&value.serverHost, "server-host", "127.0.0.1", "HTTP API host")
 	flag.IntVar(&value.serverPort, "server-port", 8081, "HTTP API port (0 chooses an available port)")
@@ -151,6 +153,7 @@ func run() error {
 		MaxResponseBytes:  value.maxResponseBytes,
 		AllowNonHTML:      value.allowNonHTML,
 		RandomizeHeaders:  value.randomizeHeaders,
+		IgnoreRobots:      value.ignoreRobots,
 	}
 	report, err := crawl.Execute(ctx, request)
 	if err != nil && !errors.Is(err, context.Canceled) {
@@ -185,7 +188,7 @@ func writeList(writer io.Writer, report crawl.Report) {
 			"%d\t%d\t%s\t%s\n",
 			page.Depth,
 			page.Metadata.Status,
-			page.Metadata.Title,
+			pageLabel(page, ""),
 			page.Metadata.URL,
 		)
 	}
@@ -201,10 +204,19 @@ func writeTree(writer io.Writer, report crawl.Report) {
 		return pages[i].Depth < pages[j].Depth
 	})
 	for _, page := range pages {
-		title := page.Metadata.Title
-		if title == "" {
-			title = page.Metadata.URL
-		}
-		fmt.Fprintf(writer, "%s%s (%d)\n", strings.Repeat("  ", page.Depth), title, page.Metadata.Status)
+		fmt.Fprintf(writer, "%s%s (%d)\n", strings.Repeat("  ", page.Depth), pageLabel(page, page.Metadata.URL), page.Metadata.Status)
 	}
+}
+
+// pageLabel is the title of a page, or fallback when it has none. A skipped
+// page also shows why it was skipped.
+func pageLabel(page crawl.PageResult, fallback string) string {
+	label := page.Metadata.Title
+	if label == "" {
+		label = fallback
+	}
+	if page.SkippedReason != "" {
+		label = strings.TrimSpace(label + " [skipped: " + page.SkippedReason + "]")
+	}
+	return label
 }
