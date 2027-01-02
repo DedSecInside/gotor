@@ -93,6 +93,7 @@ job must also send `"allowPrivate": true`.
 -max-response-bytes N     Largest response parsed in memory (default 5 MiB)
 -randomize-headers        Rotate browser user-agent headers
 -ignore-robots            Crawl pages that robots.txt disallows
+-sitemaps                 Also crawl pages listed in the site's sitemaps
 -allow-private            Permit private-network crawling for a trusted lab
 -allow-non-html           Attempt to parse non-HTML responses
 -socks5-host HOST         Tor SOCKS5 host (default 127.0.0.1)
@@ -121,6 +122,22 @@ alike. It obeys the rules for `gotor`, or for `*` when there are none, even with
 
 Use `-ignore-robots`, or `"ignoreRobots": true` in an API job, when you are
 authorized to crawl a site regardless.
+
+## Sitemaps
+
+With `-sitemaps`, or `"useSitemaps": true` in an API job, GoTor also starts from
+the pages in the root site's sitemaps. It reads the sitemaps named in
+`robots.txt`, or `/sitemap.xml` when there are none. Sitemap indexes and gzip
+files are supported.
+
+- Listed pages have depth `0`, like the root, so `-depth 0` fetches only the root
+  and these pages.
+- Only pages on the root's host are added, with or without `www.`.
+- Sitemaps can fill up to half of `-queue`, which leaves room for links. API jobs
+  add at most 512 pages.
+- GoTor reads up to 50 sitemap files in one minute, each up to
+  `-max-response-bytes`. Problems with a sitemap named by the site are listed in
+  the report's errors.
 
 ## Container
 

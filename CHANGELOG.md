@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+
+- Opt-in sitemap discovery with `-sitemaps`, or `useSitemaps` in API jobs (#70).
+
 ### Changed
 
 - Crawls now follow `robots.txt` by default, so reports can contain fewer

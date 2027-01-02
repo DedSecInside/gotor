@@ -39,6 +39,7 @@ type config struct {
 	allowNonHTML     bool
 	randomizeHeaders bool
 	ignoreRobots     bool
+	sitemaps         bool
 	serve            bool
 	serverHost       string
 	serverPort       int
@@ -66,6 +67,7 @@ func parseFlags() config {
 	flag.BoolVar(&value.allowNonHTML, "allow-non-html", false, "attempt to parse non-HTML responses")
 	flag.BoolVar(&value.randomizeHeaders, "randomize-headers", false, "rotate browser user-agent headers")
 	flag.BoolVar(&value.ignoreRobots, "ignore-robots", false, "crawl pages that robots.txt disallows")
+	flag.BoolVar(&value.sitemaps, "sitemaps", false, "also crawl pages listed in the site's sitemaps")
 	flag.BoolVar(&value.serve, "s", false, "run the job-control HTTP API")
 	flag.StringVar(&value.serverHost, "server-host", "127.0.0.1", "HTTP API host")
 	flag.IntVar(&value.serverPort, "server-port", 8081, "HTTP API port (0 chooses an available port)")
@@ -154,6 +156,7 @@ func run() error {
 		AllowNonHTML:      value.allowNonHTML,
 		RandomizeHeaders:  value.randomizeHeaders,
 		IgnoreRobots:      value.ignoreRobots,
+		UseSitemaps:       value.sitemaps,
 	}
 	report, err := crawl.Execute(ctx, request)
 	if err != nil && !errors.Is(err, context.Canceled) {

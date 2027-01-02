@@ -10,8 +10,14 @@ import (
 // Rules are the robots.txt rules that apply to one crawler. The zero value
 // allows everything.
 type Rules struct {
-	rules []rule
+	// Sitemaps are the sitemap locations in the file. They apply to every
+	// crawler.
+	Sitemaps []string
+	rules    []rule
 }
+
+// maxSitemaps bounds the locations kept from one file.
+const maxSitemaps = 50
 
 type rule struct {
 	allow    bool
@@ -24,6 +30,7 @@ type rule struct {
 // only when no group names the agent.
 func Parse(body, agent string) Rules {
 	var named, wildcard []rule
+	var sitemaps []string
 	var foundNamed, inNamed, inWildcard, afterRule bool
 
 	body = strings.TrimPrefix(body, "\uFEFF")
@@ -46,6 +53,11 @@ func Parse(body, agent string) Rules {
 			} else if strings.EqualFold(productToken(value), agent) {
 				inNamed, foundNamed = true, true
 			}
+		case "sitemap":
+			if value != "" && len(sitemaps) < maxSitemaps {
+				// A copy does not keep the whole file in memory.
+				sitemaps = append(sitemaps, strings.Clone(value))
+			}
 		case "allow", "disallow":
 			afterRule = true
 			if !inNamed && !inWildcard {
@@ -64,9 +76,9 @@ func Parse(body, agent string) Rules {
 		}
 	}
 	if foundNamed {
-		return Rules{rules: named}
+		return Rules{Sitemaps: sitemaps, rules: named}
 	}
-	return Rules{rules: wildcard}
+	return Rules{Sitemaps: sitemaps, rules: wildcard}
 }
 
 // Size estimates the memory that the rules hold, in bytes. Many wildcards make
@@ -75,6 +87,9 @@ func (r Rules) Size() int {
 	size := 0
 	for _, rule := range r.rules {
 		size += 64 + rule.length + 16*len(rule.segments)
+	}
+	for _, location := range r.Sitemaps {
+		size += 16 + len(location)
 	}
 	return size
 }
