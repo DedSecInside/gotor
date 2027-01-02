@@ -34,6 +34,7 @@ type Crawler struct {
 	usesTor   bool
 	hostMu    sync.Mutex
 	hostGates map[string]*hostGate
+	robots    robotsCache
 }
 
 type hostGate struct {
@@ -322,6 +323,9 @@ func collectDocumentLinks(
 
 func (c *Crawler) process(ctx context.Context, t Task) error {
 	startedAt := time.Now()
+	if err := c.checkRobots(ctx, t.URL); err != nil {
+		return c.skipForRobots(t, err, "")
+	}
 	gate := c.gateFor(t.URL.Hostname())
 	release, err := gate.acquire(ctx, c.opts.PerHostDelay)
 	if err != nil {
@@ -338,9 +342,9 @@ func (c *Crawler) process(ctx context.Context, t Task) error {
 	if err != nil {
 		return err
 	}
-	resp, err := c.client.Do(req)
+	resp, err := c.robotsClient(ctx).Do(req)
 	if err != nil {
-		return err
+		return c.skipForRobots(t, err, "redirect target: ")
 	}
 	defer resp.Body.Close()
 
@@ -411,6 +415,18 @@ func (c *Crawler) readResponse(
 		return pageMeta, nil, reason, nil
 	}
 	return pageMeta, body, "", nil
+}
+
+// skipForRobots records a page that robots.txt rules out, and returns any other
+// error unchanged.
+func (c *Crawler) skipForRobots(task Task, err error, prefix string) error {
+	reason := robotsSkipReason(err)
+	if reason == "" {
+		return err
+	}
+	reason = prefix + reason
+	slog.Info("page skipped", "url", task.URL.String(), "skipped_reason", reason)
+	return c.storeSkippedPage(task, parse.PageMeta{URL: task.URL.String()}, reason)
 }
 
 func (c *Crawler) storeSkippedPage(task Task, metadata parse.PageMeta, reason string) error {

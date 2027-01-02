@@ -70,7 +70,8 @@ configuration uses `auto` or a Unix socket.
   "perHostDelayMs": 0,
   "maxResponseBytes": 5242880,
   "allowNonHtml": false,
-  "randomizeHeaders": true
+  "randomizeHeaders": true,
+  "ignoreRobots": false
 }
 ```
 
@@ -83,6 +84,9 @@ requires both `-allow-private` at service startup and `"allowPrivate": true`
 in the job. Direct connections validate DNS addresses locally. SOCKS connections
 use proxy-side DNS for onion and clearnet names. The proxy must enforce its
 own policy for resolved addresses.
+
+Jobs follow each site's `robots.txt` unless `ignoreRobots` is `true`.
+Each `robots.txt` request counts towards the rate limit.
 
 ### Service limits
 
@@ -139,6 +143,11 @@ email addresses, phone numbers, and the addresses of wallet payment links
 and are not verified: no checksum or per-currency format is checked, so a listed
 value may not be a real address. Skipped binary or oversized content includes
 `skippedReason`. Fetch failures appear in `report.errors`.
+
+Pages ruled out by `robots.txt` have status `0` and one of these reasons:
+`disallowed by robots.txt`, or `robots.txt is unavailable` when the site answers
+with a 5xx status. The reason starts with `redirect target: ` when the page
+redirected to such a URL.
 
 ## Cancel a job
 
